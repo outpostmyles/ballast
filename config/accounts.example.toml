@@ -1,0 +1,48 @@
+# Example account seed. Copy this to config/accounts.toml and fill in YOUR own
+# account ids and dashboard numbers (config/accounts.toml is git-ignored).
+#   cp config/accounts.example.toml config/accounts.toml
+#
+# All ids and balances below are placeholders. An anchor date means "state as of
+# that session's END"; `./ballast reconcile` supersedes these via DB snapshots.
+
+seed_date = "2025-01-01"
+
+[[account]]
+id = "EVAL000000000001"
+kind = "flex_eval"
+balance = 50600.0
+mll = 48600.0            # trails peak end-of-day balance by 2000
+profit_total = 600.0
+profit_target = 3000.0
+best_day = 360.0
+trading_days = 12
+
+[[account]]
+id = "EVAL000000000002"
+kind = "flex_eval"
+balance = 50500.0
+mll = 48500.0
+profit_total = 500.0
+profit_target = 3000.0
+best_day = 475.0
+trading_days = 12
+
+[[account]]
+id = "EVAL000000000003"
+kind = "flex_eval"
+balance = 50400.0
+mll = 48400.0
+profit_total = 400.0
+profit_target = 3000.0
+best_day = 320.0
+trading_days = 12
+
+[[account]]
+id = "DRCT000000000001"
+kind = "direct"
+balance = 50000.0
+mll = 48000.0
+profit_total = 0.0       # current payout-cycle profit
+profit_target = 3000.0   # Payout Profit Goal 1; drops to 2500 after the first payout
+best_day = 300.0
+trading_days = 12

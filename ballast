@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+import os
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent
+
+# Prefer the project venv (where `anthropic` is installed) when it exists.
+# Compare sys.prefix, not executables: the venv's python3 is a symlink to the
+# base interpreter, so executable paths resolve identical.
+venv = ROOT / ".venv"
+venv_py = venv / "bin/python3"
+if venv_py.exists() and pathlib.Path(sys.prefix).resolve() != venv.resolve():
+    os.execv(str(venv_py), [str(venv_py), str(ROOT / "ballast"), *sys.argv[1:]])
+
+sys.path.insert(0, str(ROOT / "src"))
+
+from ballast.cli import main
+
+if __name__ == "__main__":
+    sys.exit(main())

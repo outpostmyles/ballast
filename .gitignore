@@ -1,0 +1,20 @@
+.DS_Store
+*.log
+
+# Secrets - never commit
+.env
+.env.local
+.env.*.local
+deploy/deploy.env
+
+# Personal account seed (copy from config/accounts.example.toml)
+config/accounts.toml
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Runtime state (DB, kill switch, backups) - root data/ only, NOT src/ballast/data
+/data/

@@ -1,0 +1,29 @@
+# Hard limits, enforced by src/ballast/rails.py on every plan.
+# The model never gets a vote on these. broker-sourced numbers cite the rule;
+# the rest are our own tighter cutoffs (see CLAUDE.md, verified 2026-06-12).
+
+[global]
+instruments = ["MES"]
+per_trade_max_contracts = 5     # ours — well under the prop firm's cap
+broker_max_contracts = 40        # prop-firm rule: 4 minis OR 40 micros per 50K account
+max_trades_per_day = 2          # style: 1-2 deliberate plans, no churn
+entry_cutoff = "14:30"          # ET — no new entries after this
+flat_by = "15:55"               # ET — forced flat before close
+timezone = "America/New_York"
+min_hold_seconds = 5            # prop-firm minimum-hold caveat; enforced at execution in Phase 2
+mll_buffer = 100.0              # planned worst-case loss may never land within $100 of the MLL
+friction_per_contract = 2.50    # round-trip commissions+fees+1 tick slippage per MES contract;
+                                # the paper book nets this out so results don't flatter themselves
+
+[flex_eval]
+consistency_threshold = 0.50    # prop-firm rule: best day <= 50% of total profit to pass the eval
+daily_profit_stop = 1400.0      # keeps every day under the $1,500 ceiling (50% of $3,000 target)
+daily_loss_stop = 600.0         # ours — the prop firm gives evals no DLL, only the $2,000 trailing MLL
+per_trade_risk_max = 300.0
+
+[direct]
+consistency_threshold = 0.20    # prop-firm rule: best day <= 20% of payout-cycle profit
+daily_profit_stop = 550.0       # 20% of the $3,000 cycle goal caps a day at $600 — stop early
+daily_loss_stop = 400.0         # ours, inside the prop firm's hard DLL
+hard_dll = 1200.0               # prop-firm rule: DLL below initial trail — absolute backstop
+per_trade_risk_max = 200.0

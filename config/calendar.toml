@@ -1,0 +1,8 @@
+# Economic calendar - the planner reads this every morning. Dates are ET.
+# Maintained by hand. OPEX (3rd Friday) is computed automatically.
+# Format: YYYY-MM-DD = "what it is"
+
+[events]
+2026-06-16 = "FOMC day 1"
+2026-06-17 = "FOMC decision 14:00 ET + press conference"
+2026-06-19 = "Juneteenth holiday - check CME closed/early close"

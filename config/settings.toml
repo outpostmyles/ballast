@@ -1,0 +1,30 @@
+[models]
+# Opus 4.8 = the most capable GENERALLY-AVAILABLE model and the one the API
+# itself directs us to (Fable 5 needs special access this account lacks; it 404s).
+# Half Fable's price too. Flip back to "claude-fable-5" if/when access is granted.
+planner = "claude-opus-4-8"     # the morning judgment call — top available tier
+news = "claude-sonnet-4-6"      # premarket web-search digest — mid tier
+reviewer = "claude-haiku-4-5"   # nightly one-line post-mortems — cheap tier
+
+[data]
+provider = "yahoo"              # free/delayed to start; Databento is the upgrade path
+symbol = "MES"
+
+[delivery]
+channel = "discord"
+webhook_env = "BALLAST_DISCORD_WEBHOOK"   # put the webhook URL in this env var; never commit it
+
+[paths]
+db = "data/ballast.db"
+kill_switch = "data/KILL"
+
+[server]
+host = "127.0.0.1"              # 0.0.0.0 to reach from phone via Tailscale/LAN
+port = 8787
+
+[schedule]
+enabled = true                  # `./ballast serve` runs the daily loop on its own
+plan_at = "08:45"               # ET weekdays; catches up until the midday slot takes over
+midday_plan_at = "12:30"        # second read once the morning has printed
+score_at = "16:15"              # ET; also settles the shadow book and catches up missed days
+

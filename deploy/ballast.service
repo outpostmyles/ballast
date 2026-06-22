@@ -1,0 +1,17 @@
+[Unit]
+Description=Ballast - terminal + scheduler
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ballast
+WorkingDirectory=/home/ballast/ballast
+ExecStart=/home/ballast/ballast/ballast serve
+Restart=always
+RestartSec=5
+StandardOutput=append:/home/ballast/ballast/data/serve.log
+StandardError=append:/home/ballast/ballast/data/serve.log
+
+[Install]
+WantedBy=multi-user.target

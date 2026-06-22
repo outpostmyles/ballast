@@ -1,0 +1,35 @@
+# Stock-ideas desk - presence of this file enables it. Delete/rename to disable.
+# Style: tech-driven quality winners at a bargain VALUATION (not just price
+# drawdown). Swing horizon weeks-to-~3mo, judged vs QQQ. Ideas to research and
+# accumulate, not day-trade signals. Edit the universe freely.
+
+[universe]
+tickers = [
+  # mega-cap tech
+  "AAPL","MSFT","GOOGL","AMZN","META","NVDA",
+  # semis
+  "AMD","AVGO","QCOM","MU","TXN","ASML","ARM","SMCI",
+  # software / cloud / internet
+  "CRM","ADBE","ORCL","NOW","SNOW","PLTR","NET","DDOG","CRWD","SHOP","UBER",
+  # fintech / payments / consumer tech
+  "PYPL","SQ","ABNB","TSLA","INTC","DIS",
+]
+
+[rails]
+max_ideas_per_day = 2
+max_open_ideas = 8
+min_market_cap = 5_000_000_000   # $5B floor — real, liquid names only
+# Quality gate: a name must clear at least ONE (profitable OR growing fast)
+min_profit_margin_pct = 0.0      # profitable...
+min_revenue_growth_pct = 12.0    # ...OR growing revenue > 12%
+# Valuation sanity (the bargain side): the model is told to favor cheap-vs-growth.
+# These are soft ceilings used to score, not hard vetoes (valuation-first).
+rich_forward_pe = 45.0           # above this reads expensive unless growth justifies
+rich_peg = 2.5                   # PEG above this is paying up for growth
+benchmark = "QQQ"                # every idea is scored vs this, not vs zero
+horizon_days = 90                # swing window; an idea resolves at this age
+
+[schedule]
+scan_at = "10:30"                # ET weekdays, after the open so prices/quotes are fresh
+scan_until = "15:00"             # catch-up window
+mark_at = "16:20"                # EOD mark vs benchmark + horizon resolution

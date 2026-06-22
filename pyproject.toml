@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ballast"
+version = "0.1.0"
+description = "Claude-assisted discipline layer for prop futures accounts — plans, rails, scoring. No execution in Phase 1."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+planner = ["anthropic>=0.40"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

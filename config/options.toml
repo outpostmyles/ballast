@@ -1,0 +1,26 @@
+# Options paper desk — presence of this file enables it. Delete/rename to disable.
+
+[universe]
+# High options-volume names. Edit freely; the planner only sees what's here.
+tickers = ["SPY", "QQQ", "NVDA", "TSLA", "AAPL", "META", "AMZN", "MSFT", "AMD", "GOOGL"]
+
+[rails]
+max_premium_per_play = 500.0   # $ debit cap (qty x 100 x ask) — defined risk only
+max_open_positions = 3
+max_plays_per_day = 2
+min_dte = 2                    # weeklies allowed; 0-1 DTE stays banned — the desk only
+                               # marks once a day (EOD), so same-day expiries can't be
+                               # simulated fairly
+max_dte = 45
+max_spread_pct = 8.0           # (ask-bid)/mid liquidity guard
+min_open_interest = 500
+min_volume = 50
+target_pct_max = 200.0         # sanity caps on the model's exit params
+stop_pct_min = 25.0
+stop_pct_max = 60.0
+commission_per_contract = 1.30 # round-trip commissions per option contract, netted from paper P&L
+
+[schedule]
+plan_at = "10:00"              # ET weekdays, after the open so quotes are real
+plan_until = "14:00"           # catch-up window end
+mark_at = "16:15"              # EOD mark + exit evaluation (piggybacks the score hour)
