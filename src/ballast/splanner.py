@@ -69,6 +69,8 @@ def generate_ideas(date: str, screen: list, news: str | None, scfg: dict,
                    open_ideas: list, stats: dict, settings: dict) -> dict:
     import anthropic
 
+    from . import usage
+
     payload = {
         "date": date,
         "news": news or "unavailable",
@@ -87,6 +89,7 @@ def generate_ideas(date: str, screen: list, news: str | None, scfg: dict,
         output_config={"format": {"type": "json_schema", "schema": IDEAS_SCHEMA}},
         messages=[{"role": "user", "content": json.dumps(payload)}],
     )
+    usage.note("splanner", settings["models"]["planner"], resp)
     text = next(b.text for b in resp.content if b.type == "text")
     data = json.loads(text)
     if data["decision"] == "no_ideas":

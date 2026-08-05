@@ -17,7 +17,7 @@ import json
 from .models import TradePlan
 
 SYSTEM = """You are the planning engine of Ballast, a discipline layer for four
-prop-firm futures accounts (three 50K Flex evals, one 50K Direct). You are not
+the prop firm prop-firm futures accounts (three 50K Flex evals, one 50K Direct). You are not
 an alpha source and must never pretend to be one; your value is consistent sizing,
 mandatory stops, level-anchored structure, written rationale, and respect for
 prop-firm constraint math.
@@ -123,6 +123,8 @@ def generate_plan(date: str, context: dict, briefs: list[dict], rails_global: di
                   slot: str = "premarket") -> TradePlan:
     try:
         import anthropic
+
+        from . import usage
     except ImportError as e:
         # RuntimeError, not SystemExit: the scheduler thread must survive this
         raise RuntimeError(
@@ -157,6 +159,7 @@ def generate_plan(date: str, context: dict, briefs: list[dict], rails_global: di
         output_config={"format": {"type": "json_schema", "schema": PLAN_SCHEMA}},
         messages=[{"role": "user", "content": json.dumps(payload, indent=1)}],
     )
+    usage.note("planner", settings["models"]["planner"], resp)
     text = next(b.text for b in resp.content if b.type == "text")
     data = json.loads(text)
     if data["decision"] == "no_trade" or not data.get("trade"):

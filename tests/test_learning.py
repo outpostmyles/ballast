@@ -77,5 +77,64 @@ class Digest(unittest.TestCase):
         copy.close()
 
 
+class Calibration(unittest.TestCase):
+    """Self-honesty ledger: confidence buckets are measured, tier-gated, and the
+    high-vs-medium verdict refuses to claim anything until BOTH reach n>=20."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.conn = ledger.connect(pathlib.Path(self.tmp.name) / "test.db")
+
+    def tearDown(self):
+        self.conn.close()
+        self.tmp.cleanup()
+
+    def _fill(self, confidence, outcome, r):
+        pid = ledger.record_plan(self.conn, "2026-06-12", plan_json(confidence=confidence), "[]")
+        ledger.record_score(self.conn, pid,
+                            Score(True, outcome, 6002.0, 6014.0, r, -0.2, 1.5),
+                            "2026-06-12T16:10:00")
+
+    def test_empty_makes_no_claim(self):
+        c = learning.calibration(self.conn)
+        self.assertEqual(c["total_filled"], 0)
+        self.assertEqual(c["buckets"], [])
+        self.assertIn("not enough", c["verdict"])
+
+    def test_bucket_math_and_tier(self):
+        self._fill("high", "target", 1.0)
+        self._fill("high", "stop", -1.0)
+        self._fill("medium", "flat_close", 0.4)
+        c = learning.calibration(self.conn)
+        self.assertEqual(c["total_filled"], 3)
+        by = {b["confidence"]: b for b in c["buckets"]}
+        self.assertEqual(by["high"]["n"], 2)
+        self.assertAlmostEqual(by["high"]["avg_r"], 0.0)     # (1 + -1)/2
+        self.assertEqual(by["high"]["win_rate"], 0.5)        # 1 of 2 with r>0
+        self.assertEqual(by["high"]["target_rate"], 0.5)     # 1 of 2 hit target
+        self.assertEqual(by["high"]["tier"], "anecdote")     # n < 10
+        self.assertEqual(c["buckets"][0]["confidence"], "high")  # ordered high-first
+
+    def test_verdict_requires_both_actionable(self):
+        for _ in range(20):
+            self._fill("high", "target", 1.0)
+        for _ in range(5):
+            self._fill("medium", "flat_close", 0.2)
+        c = learning.calibration(self.conn)
+        by = {b["confidence"]: b for b in c["buckets"]}
+        self.assertEqual(by["high"]["tier"], "actionable")
+        self.assertEqual(by["medium"]["tier"], "anecdote")
+        self.assertIn("insufficient data", c["verdict"])     # medium still n=5
+
+    def test_verdict_when_both_actionable(self):
+        for _ in range(20):
+            self._fill("high", "target", 1.0)
+        for _ in range(20):
+            self._fill("medium", "flat_close", 0.2)
+        c = learning.calibration(self.conn)
+        self.assertIn("beats", c["verdict"])
+        self.assertIn("carries information", c["verdict"])
+
+
 if __name__ == "__main__":
     unittest.main()

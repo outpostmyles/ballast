@@ -76,9 +76,121 @@ def digest(conn, last_n: int = 30) -> dict:
     return out
 
 
+def load_hypotheses(root) -> list:
+    """Pre-registered hypotheses (config/hypotheses.toml) — filed before their
+    out-of-sample data exists; human-edited only. Fed to the weekly reflection."""
+    import tomllib
+    path = root / "config" / "hypotheses.toml"
+    if not path.exists():
+        return []
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f).get("hypothesis", [])
+    except Exception:
+        return []
+
+
+def _evidence_tier(n: int) -> str:
+    """The constitution's tiers applied to a confidence bucket: n<10 anecdote,
+    10-19 hypothesis (no action), >=20 actionable."""
+    if n >= 20:
+        return "actionable"
+    if n >= 10:
+        return "hypothesis"
+    return "anecdote"
+
+
+def _calibration_verdict(buckets: list) -> str:
+    by = {b["confidence"]: b for b in buckets}
+    hi, md = by.get("high"), by.get("medium")
+    if not hi or not md:
+        return "not enough labelled fills yet to compare high vs medium"
+    if hi["tier"] != "actionable" or md["tier"] != "actionable":
+        return (f"insufficient data — high n={hi['n']} ({hi['tier']}), medium "
+                f"n={md['n']} ({md['tier']}); need n>=20 each before trusting the label")
+    if hi["avg_r"] is None or md["avg_r"] is None:
+        return "insufficient R data to compare"
+    if hi["avg_r"] > md["avg_r"]:
+        return (f"high ({hi['avg_r']:+.2f}R) beats medium ({md['avg_r']:+.2f}R) — "
+                "the confidence label carries information")
+    return (f"high ({hi['avg_r']:+.2f}R) does NOT beat medium ({md['avg_r']:+.2f}R) — "
+            "the confidence label looks like noise")
+
+
+def calibration(conn) -> dict:
+    """Read-only self-honesty check: does the model's stated confidence carry
+    information — does 'high' actually beat 'medium' when filled? Buckets FILLED
+    futures plans by confidence (n, avg R, win rate, target rate) each with an
+    evidence tier, and answers the high-vs-medium question ONLY when both labels
+    are actionable (n>=20). Measurement only: never fed to the planner (the daily
+    digest is unchanged), and no Brier score at this sample size (false precision)."""
+    rows = conn.execute(
+        "SELECT p.plan_json, s.r_multiple, s.outcome FROM plans p"
+        " JOIN scores s ON s.plan_id=p.id WHERE s.triggered=1").fetchall()
+    grouped: dict = {}
+    for r in rows:
+        conf = json.loads(r["plan_json"]).get("confidence", "unknown")
+        grouped.setdefault(conf, []).append((r["r_multiple"], r["outcome"]))
+
+    buckets = []
+    order = ["high", "medium", "low"]
+    for conf in order + [c for c in grouped if c not in order]:
+        items = grouped.get(conf)
+        if not items:
+            continue
+        rs = [r for r, _ in items if r is not None]
+        n = len(items)
+        buckets.append({
+            "confidence": conf, "n": n, "tier": _evidence_tier(n),
+            "avg_r": round(sum(rs) / len(rs), 2) if rs else None,
+            "win_rate": round(sum(1 for r, _ in items if (r or 0) > 0) / n, 2),
+            "target_rate": round(sum(1 for _, o in items if o == "target") / n, 2),
+        })
+    return {"total_filled": len(rows), "buckets": buckets,
+            "verdict": _calibration_verdict(buckets)}
+
+
 REFLECT_SYSTEM = """You are the weekly review desk of Ballast. You receive one week
 of plans, scores, lessons, and options results plus cumulative stats. Write the weekly
 reflection that next week's planners will read.
+
+Each live (non-no-trade) plan carries a `geometry` block recorded at plan-creation
+time (older plans predating this may show geometry: null — ignore those):
+spot price then, whether spot was already inside the entry band, the gap from
+spot to the nearest band edge (points and ATRs), stop and target distance (points and
+ATRs), and the reward:risk ratio. Use it to investigate two open questions as the
+sample grows — why plans fail to fill (entry bands placed too far from price at plan
+time) and whether stops are too wide relative to targets (high stop_vs_atr paired with
+a low rr_ratio, exits dominated by noise). Never-filled plans additionally carry
+`closest_approach_pts` — how near price actually came to the band in-window — so
+paired with geometry's gap_to_band you can tell "missed by a tick" from "band was
+never in play". It is evidence for your analysis, not a directive, and the same
+evidence tiers and human-sign-off rules below still apply.
+
+Frozen shadow policies ride on each live plan (reflection-only, adopt nothing off
+them without a pre-registered gate): `cf_immediacy_r` (market entry at the window-
+open print with the plan's own stop/target distances); `cf_nostop_r` (the actual
+fill held stopless to the window close — DIAGNOSTIC ONLY, can NEVER be adopted: the
+rail-safety identity forbids stopless trades); and `cf_fixed_075_r` / `cf_fixed_100_r`
+(the actual fill exited at a fixed 0.75R / 1.0R target instead of the next-level
+target — this is H-EXIT's frozen deciding metric; compare it to actual filled R once
+H-EXIT reaches its n>=20 gate, and honor the pre-registered guardrails). The `voided_stale` outcome marks a
+plan cancelled by the freshness guard because its target was already met at window
+open — count these separately from genuine no-fills. `pre_registrations` lists
+hypotheses filed before their out-of-sample data existed: evaluate each ONLY on
+data after its filing date; its frozen training set can motivate, never confirm.
+
+No-trade slots carry a `declined_day` block — the realized range and open-to-close
+drift (points and ATRs) of the session that was passed on. It measures whether the
+desk's declines coincide with dead tape (discipline) or with large tradeable moves
+(over-caution) — but it has NO direction, so never score a decline as a "missed
+win"; drift direction alone does not say the desk would have picked it. Same
+evidence tiers apply: individual declined days are anecdotes.
+
+`confidence_calibration` reports, per stated confidence label, the filled-trade
+count, avg R, win rate, and target rate, each tagged with its evidence tier. Only
+treat a high-vs-medium comparison as real once BOTH labels reach n>=20 (actionable);
+below that, say the label is not yet validated. Do not propose acting on confidence.
 
 Epistemic constitution — non-negotiable:
 - A single trade proves nothing. Look for repeated outcomes under near-identical
@@ -113,20 +225,38 @@ def run_reflect(cfg, conn, date: str) -> dict:
 
         import anthropic
 
-        from . import ledger
+        from . import usage
+
+        from . import ledger, usage
 
         if not os.environ.get("ANTHROPIC_API_KEY"):
             return {"ok": False, "detail": "no API key"}
         week_ago = (dt.date.fromisoformat(date) - dt.timedelta(days=7)).isoformat()
+        def _geometry(ctx_json):
+            try:
+                return (json.loads(ctx_json) or {}).get("plan_geometry") if ctx_json else None
+            except Exception:
+                return None
         plans = [{
             "date": r["date"], "slot": r["slot"],
             "plan": {k: v for k, v in json.loads(r["plan_json"]).items()
                      if k in ("direction", "confidence", "levels_used", "no_trade",
                               "entry_low", "entry_high", "stop", "target")},
+            "geometry": _geometry(r["context_json"]),
             "outcome": r["outcome"], "r": r["r_multiple"], "lesson": r["lesson"],
+            "closest_approach_pts": r["closest_approach"],
+            "cf_immediacy_r": r["cf_immediacy_r"], "cf_nostop_r": r["cf_nostop_r"],
+            "cf_fixed_075_r": r["cf_fixed_075_r"], "cf_fixed_100_r": r["cf_fixed_100_r"],
+            "declined_day": ({"range_pts": r["range_pts"], "range_atr": r["range_atr"],
+                              "drift_pts": r["drift_pts"], "drift_atr": r["drift_atr"]}
+                             if r["range_pts"] is not None else None),
         } for r in conn.execute(
-            "SELECT p.date, p.slot, p.plan_json, s.outcome, s.r_multiple, s.lesson"
+            "SELECT p.date, p.slot, p.plan_json, p.context_json, s.outcome, s.r_multiple,"
+            " s.lesson, s.closest_approach, s.cf_immediacy_r, s.cf_nostop_r,"
+            " s.cf_fixed_075_r, s.cf_fixed_100_r,"
+            " nd.range_pts, nd.range_atr, nd.drift_pts, nd.drift_atr"
             " FROM plans p LEFT JOIN scores s ON s.plan_id=p.id"
+            " LEFT JOIN notrade_days nd ON nd.plan_id=p.id"
             " WHERE p.date > ? ORDER BY p.id", (week_ago,)).fetchall()]
         opts = [{
             "contract": r["contract"], "status": r["status"], "pnl": r["pnl"],
@@ -141,15 +271,27 @@ def run_reflect(cfg, conn, date: str) -> dict:
             "cumulative_futures": {k: v for k, v in digest(conn).items()
                                    if k != "weekly_reflection"},
             "cumulative_options": ledger.option_stats(conn),
+            "confidence_calibration": calibration(conn),
+            "pre_registrations": load_hypotheses(cfg.root),
         }
         client = anthropic.Anthropic()
+        model = cfg.settings["models"].get("reflector", "claude-sonnet-4-6")
         resp = client.messages.create(
-            model=cfg.settings["models"].get("reflector", "claude-sonnet-4-6"),
-            max_tokens=2000,
+            model=model,
+            # Was 2000 until 2026-07-28, when a cost audit noticed stored
+            # reflections ran 3,557-7,285 chars against that cap — i.e. the only
+            # sanctioned synthesis in the learning constitution was very likely
+            # being truncated mid-thought, and its VERDICT section (the part
+            # that may propose changes) is last. Cheapest line item in the
+            # system at ~$0.05/run; there is no reason to ration it.
+            max_tokens=8000,
             system=REFLECT_SYSTEM,
             messages=[{"role": "user", "content": json.dumps(payload)}],
         )
+        usage.note("reflect", model, resp)
         body = "\n".join(b.text for b in resp.content if b.type == "text").strip()
+        if resp.stop_reason == "max_tokens":  # visible, not silent, if it recurs
+            body += "\n\n[TRUNCATED: hit max_tokens — raise it in learning.run_reflect]"
         if not body:
             return {"ok": False, "detail": "empty reflection"}
         ledger.record_reflection(conn, date, body)
@@ -165,6 +307,8 @@ def write_stock_lesson(idea, exit_price, alpha_pct, settings) -> str | None:
 
         import anthropic
 
+        from . import usage
+
         if not os.environ.get("ANTHROPIC_API_KEY"):
             return None
         payload = {
@@ -173,8 +317,9 @@ def write_stock_lesson(idea, exit_price, alpha_pct, settings) -> str | None:
             "alpha_vs_qqq_pct": alpha_pct, "context": idea["context_json"],
         }
         client = anthropic.Anthropic()
+        model = settings["models"].get("reviewer", "claude-haiku-4-5")
         resp = client.messages.create(
-            model=settings["models"].get("reviewer", "claude-haiku-4-5"),
+            model=model,
             max_tokens=220,
             system=("You review one resolved stock idea from a value desk, judged on "
                     "alpha vs QQQ. Write ONE sentence on the transferable lesson: was the "
@@ -182,6 +327,7 @@ def write_stock_lesson(idea, exit_price, alpha_pct, settings) -> str | None:
                     "index and why or why not. No praise, no boilerplate."),
             messages=[{"role": "user", "content": json.dumps(payload)}],
         )
+        usage.note("reviewer.stock_lesson", model, resp)
         text = "".join(b.text for b in resp.content if b.type == "text").strip()
         return text or None
     except Exception:
@@ -196,6 +342,8 @@ def write_lesson(plan, score, context_json, settings) -> str | None:
 
         import anthropic
 
+        from . import usage
+
         if not os.environ.get("ANTHROPIC_API_KEY"):
             return None
         from dataclasses import asdict
@@ -208,8 +356,9 @@ def write_lesson(plan, score, context_json, settings) -> str | None:
             "market_brief": json.loads(context_json) if context_json else None,
         }
         client = anthropic.Anthropic()
+        model = settings["models"].get("reviewer", "claude-haiku-4-5")
         resp = client.messages.create(
-            model=settings["models"].get("reviewer", "claude-haiku-4-5"),
+            model=model,
             max_tokens=200,
             system=(
                 "You review one scored futures trade plan from a discipline-layer "
@@ -220,6 +369,7 @@ def write_lesson(plan, score, context_json, settings) -> str | None:
             ),
             messages=[{"role": "user", "content": json.dumps(payload)}],
         )
+        usage.note("reviewer.lesson", model, resp)
         text = "".join(b.text for b in resp.content if b.type == "text").strip()
         return text or None
     except Exception:

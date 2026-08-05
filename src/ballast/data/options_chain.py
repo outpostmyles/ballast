@@ -1,9 +1,11 @@
 """Free delayed options chains via Yahoo, distilled into the contract menu the
 planner is allowed to pick from.
 
-The menu is deliberately small: per ticker, the 4 nearest-the-money calls and
+The menu is deliberately small: per ticker, the 6 nearest-the-money calls and
 puts on up to two expiries inside the DTE window, with the liquidity fields the
 rails check. The planner never sees (and so can never invent) anything else.
+(6, not 4: the extra slightly-OTM strikes give cheaper contracts that fit the
+premium budget on high-priced names and a way to express a directional view.)
 """
 
 from __future__ import annotations
@@ -94,7 +96,7 @@ def ticker_menu(yo: YahooOptions, ticker: str, today: dt.date, ocfg: dict) -> di
         for side, key in (("call", "calls"), ("put", "puts")):
             rows = [c for c in opts.get(key, []) if c.get("strike")]
             rows.sort(key=lambda c: abs(c["strike"] - spot))
-            for c in rows[:4]:  # 4 nearest-the-money per side per expiry
+            for c in rows[:6]:  # 6 nearest-the-money per side per expiry
                 bid = c.get("bid") or 0.0
                 ask = c.get("ask") or 0.0
                 if ask <= 0:

@@ -1,7 +1,7 @@
-# Stock-ideas desk - presence of this file enables it. Delete/rename to disable.
-# Style: tech-driven quality winners at a bargain VALUATION (not just price
-# drawdown). Swing horizon weeks-to-~3mo, judged vs QQQ. Ideas to research and
-# accumulate, not day-trade signals. Edit the universe freely.
+# Stock-ideas desk — presence of this file enables it. Delete/rename to disable.
+# Style (the operator): tech-driven quality winners at a bargain VALUATION (not just
+# price drawdown). Swing horizon weeks-to-~3mo, judged vs QQQ. Ideas to research
+# and accumulate — not day-trade signals. Edit the universe freely.
 
 [universe]
 tickers = [
@@ -17,13 +17,30 @@ tickers = [
 
 [rails]
 max_ideas_per_day = 2
-max_open_ideas = 8
+# Raised 8 -> 12 on 2026-07-30 (human-gated, the operator's call).
+#
+# THE REASON ON THE RECORD IS THROUGHPUT, NOT MISSED WINS. The book filled on
+# 2026-06-25 and sat at 8/8 for 35 days; with horizon_days = 90 the first slot
+# does not free until 2026-09-20, so the desk was producing ZERO new
+# observations for another seven weeks. At 8 ideas per 90 days it reaches the
+# constitution's n>=20 "actionable" tier around March 2027; 12 pulls that in.
+#
+# The prompting question was "we missed the 07-29 selloff" — that reasoning is
+# deliberately NOT the justification here. It is unfalsifiable (nothing shows
+# the desk would have picked winners that day) and it is the exact FOMO the
+# no-trade ledger was built to keep out of decisions. If the throughput argument
+# had not stood on its own, this rail would not have moved.
+#
+# Honest costs: the pre-model capacity gate stops skipping, so ~$0.10/day of
+# Opus resumes; and the four new slots fill in a post-selloff regime unlike the
+# June cohort's — so do NOT pool the two cohorts naively when judging results.
+max_open_ideas = 12
 min_market_cap = 5_000_000_000   # $5B floor — real, liquid names only
 # Quality gate: a name must clear at least ONE (profitable OR growing fast)
 min_profit_margin_pct = 0.0      # profitable...
 min_revenue_growth_pct = 12.0    # ...OR growing revenue > 12%
 # Valuation sanity (the bargain side): the model is told to favor cheap-vs-growth.
-# These are soft ceilings used to score, not hard vetoes (valuation-first).
+# These are soft ceilings used to score, not hard vetoes (valuation-first per the operator).
 rich_forward_pe = 45.0           # above this reads expensive unless growth justifies
 rich_peg = 2.5                   # PEG above this is paying up for growth
 benchmark = "QQQ"                # every idea is scored vs this, not vs zero

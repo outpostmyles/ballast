@@ -1,4 +1,4 @@
-"""Ledger math: consistency decode, trailing max-loss-limit, state rollforward."""
+"""Ledger math tested against the real the prop firm dashboard numbers (2026-06-12)."""
 
 import pathlib
 import sys
@@ -40,8 +40,8 @@ class ConsistencyMath(unittest.TestCase):
 
 
 class TrailingMll(unittest.TestCase):
-    def test_mll_trails_peak_eod_by_2000(self):
-        # MLL = peak end-of-day balance - $2,000
+    def test_direct_mll_implies_past_peak(self):
+        # $48,500 MLL = $50,500 peak EOD - $2,000
         self.assertEqual(ledger.trail_mll(50000.0, 50500.0), 48500.0)
 
     def test_never_below_initial_trail(self):
@@ -88,6 +88,45 @@ class BuildState(unittest.TestCase):
         ledger.set_flag(self.conn, self.SEED["id"], "payout_pending", "on")
         st = ledger.build_state(self.SEED, "2026-06-12", self.conn, today="2026-06-12")
         self.assertTrue(st.payout_pending)
+
+
+class BarArchive(unittest.TestCase):
+    """Raw OHLCV capture: faithful round-trip, default volume/source, idempotent
+    re-archive (the integrity guarantee — re-scoring a day never duplicates bars)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.conn = ledger.connect(pathlib.Path(self.tmp.name) / "test.db")
+
+    def tearDown(self):
+        self.conn.close()
+        self.tmp.cleanup()
+
+    def test_roundtrip_defaults_and_idempotency(self):
+        from ballast.data.base import Bar
+        bars = [Bar(ts=1000, open=1.0, high=2.0, low=0.5, close=1.5, volume=10.0),
+                Bar(ts=1060, open=1.5, high=2.5, low=1.4, close=2.0)]  # no volume
+        self.assertEqual(ledger.archive_bars(self.conn, "MES", "1m", "2026-06-26", bars), 2)
+        # re-archiving the same session is a no-op, not a duplicate
+        ledger.archive_bars(self.conn, "MES", "1m", "2026-06-26", bars)
+
+        rows = self.conn.execute(
+            "SELECT ts, close, volume, source, timeframe FROM bars ORDER BY ts").fetchall()
+        self.assertEqual(len(rows), 2)              # deduped by primary key
+        self.assertEqual(rows[0]["close"], 1.5)
+        self.assertEqual(rows[0]["volume"], 10.0)
+        self.assertEqual(rows[1]["volume"], 0.0)    # Bar default
+        self.assertEqual(rows[0]["source"], "yahoo")
+        self.assertEqual(rows[0]["timeframe"], "1m")
+
+    def test_same_ts_different_session_or_timeframe_coexist(self):
+        from ballast.data.base import Bar
+        b = [Bar(ts=1000, open=1.0, high=2.0, low=0.5, close=1.5)]
+        ledger.archive_bars(self.conn, "MES", "1m", "2026-06-26", b)
+        ledger.archive_bars(self.conn, "MES", "1d", "2026-06-26", b)   # different timeframe
+        ledger.archive_bars(self.conn, "MES", "1m", "2026-06-27", b)   # different session
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) AS n FROM bars").fetchone()["n"], 3)
 
 
 if __name__ == "__main__":

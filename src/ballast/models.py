@@ -60,6 +60,29 @@ class TradePlan:
         entry = self.entry_high if self.direction == "long" else self.entry_low
         return abs(self.target - entry)
 
+    def geometry(self, spot: float, atr: float | None = None) -> dict:
+        """Plan-construction metrics captured at creation time so fill rate and
+        stop/target geometry can be analyzed once history accumulates. Pure data:
+        never a rail, and never fed to the planner's daily judgment — only the
+        human-reviewed weekly reflection sees it."""
+        in_band = self.entry_low <= spot <= self.entry_high
+        gap = 0.0 if in_band else min(abs(spot - self.entry_low),
+                                      abs(spot - self.entry_high))
+        stop_pts, target_pts = self.risk_points(), self.reward_points()
+        g = {
+            "spot_at_plan": round(spot, 2),
+            "spot_in_band": in_band,
+            "gap_to_band_pts": round(gap, 2),
+            "stop_pts": round(stop_pts, 2),
+            "target_pts": round(target_pts, 2),
+            "rr_ratio": round(target_pts / stop_pts, 2) if stop_pts else None,
+        }
+        if atr:
+            g["gap_to_band_atr"] = round(gap / atr, 2)
+            g["stop_vs_atr"] = round(stop_pts / atr, 2)
+            g["target_vs_atr"] = round(target_pts / atr, 2)
+        return g
+
 
 @dataclass
 class Verdict:

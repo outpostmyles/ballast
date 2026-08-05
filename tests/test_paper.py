@@ -117,6 +117,20 @@ class PaperBook(unittest.TestCase):
                              RAILS, now=MORNING)
         self.assertEqual(len(placed), 2)
 
+    def test_freshness_guard_voids_working_orders(self):
+        p = plan()
+        paper.place(self.conn, self._record(p), p, self.states, RAILS, now=MORNING)
+        stale = [bar(9, 31, 6015, 6016, 6013, 6014)]  # opens past the 6014 target
+        results = paper.settle(self.conn, "2026-06-12", stale, rails_cfg=RAILS,
+                               void_stale=True)
+        self.assertEqual([r["outcome"] for r in results],
+                         ["voided_stale", "voided_stale"])
+        statuses = [r["status"] for r in
+                    self.conn.execute("SELECT status FROM paper_orders")]
+        self.assertEqual(statuses, ["voided", "voided"])
+        n = self.conn.execute("SELECT COUNT(*) AS n FROM fills").fetchone()["n"]
+        self.assertEqual(n, 0)  # a voided order writes no paper fill
+
     def test_paper_twin_ignores_real_world_snapshots_and_flags(self):
         ledger.record_snapshot(self.conn, SEEDS[0]["id"], "2026-06-12",
                                60000.0, 58000.0, 9999.0, 1.0, 99)

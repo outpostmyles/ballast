@@ -69,6 +69,37 @@ def check_play(play: dict, menu: dict, open_count: int, plays_today: int,
             "stop_pct": stop, "exit_by": exit_by, "notes": notes}
 
 
+RATCHET_ARM_PCT = 30.0  # H-OEXIT-RATCHET (pre-registered 2026-07-19) arm threshold
+
+
+def ratchet_state(entry_ask: float, prior_bids: list, bid: float) -> str | None:
+    """Shadow annotation for the pre-registered H-OEXIT-RATCHET hypothesis —
+    BOOKKEEPING ONLY, never an exit. 'armed' once any mark prints >= +30% of
+    premium; 'would_exit' at the first LATER mark printing below its predecessor;
+    'exited' thereafter; None before arming. The arming mark itself cannot fire.
+    Derived purely by replaying the BID history (never stored states), so
+    annotations are self-healing even for plays whose early marks predate the
+    ratchet column."""
+    arm_level = entry_ask * (1 + RATCHET_ARM_PCT / 100)
+    armed = fired = False
+    prev = None
+    for b in prior_bids:
+        if b is None:
+            continue
+        if not fired and armed and prev is not None and b < prev:
+            fired = True
+        elif b >= arm_level:
+            armed = True
+        prev = b
+    if fired:
+        return "exited"
+    if armed and prev is not None and bid < prev:
+        return "would_exit"
+    if armed or bid >= arm_level:
+        return "armed"
+    return None
+
+
 def evaluate_exit(play, bid: float, today: str) -> tuple[str, float] | None:
     """EOD exit check, conservative order: stop, then target, then time."""
     entry = play["entry_ask"]
@@ -116,20 +147,33 @@ def run_oplan(cfg, conn, now: dt.datetime | None = None) -> dict:
     if cfg.kill_path().exists():
         return {"ok": False, "detail": "kill switch engaged"}
 
+    # Capacity gate BEFORE any data fetch or model call: if no new play can be
+    # placed, do not pay Yahoo or Opus just to be told the book is full. (Two cheap
+    # DB reads; the outcome is identical to the model declining on the same grounds.)
+    rails = cfg.options["rails"]
+    open_rows = ledger.open_option_plays(conn)
+    plays_today = ledger.option_plays_on(conn, today)
+    if len(open_rows) >= rails["max_open_positions"]:
+        return {"ok": True, "placed": [], "skipped": [],
+                "detail": f"at capacity — {len(open_rows)}/{rails['max_open_positions']} "
+                          "open positions (skipped: no data or model call)"}
+    if plays_today >= rails["max_plays_per_day"]:
+        return {"ok": True, "placed": [], "skipped": [],
+                "detail": f"day cap — {plays_today}/{rails['max_plays_per_day']} "
+                          "plays already today (skipped: no data or model call)"}
+
     menu = build_market_menu(cfg, now.date())
     if not menu:
         return {"ok": False, "detail": "no chains available (Yahoo throttling?)"}
 
     from . import news, oplanner
     headline = news.for_day(conn, today, cfg.settings)  # shares the day's cached scan
-    open_rows = ledger.open_option_plays(conn)
     decision = oplanner.generate_plays(
         today, menu, headline, cfg.options,
-        open_positions=[dict(r) for r in open_rows],
+        open_positions=[dict(row) for row in open_rows],
         stats=ledger.option_stats(conn), settings=cfg.settings)
 
     placed, skipped = [], []
-    plays_today = ledger.option_plays_on(conn, today)
     for play in decision["plays"][:cfg.options["rails"]["max_plays_per_day"]]:
         v = check_play(play, menu, len(open_rows) + len(placed),
                        plays_today + len(placed), cfg.options)
@@ -190,7 +234,12 @@ def run_omark(cfg, conn, now: dt.datetime | None = None) -> dict:
                 continue
             bid = row.get("bid") or 0.0
             mid = round(((row.get("bid") or 0) + (row.get("ask") or 0)) / 2, 3)
-            ledger.record_option_mark(conn, p["id"], today, bid, mid, spot)
+            prior = conn.execute(
+                "SELECT bid FROM option_marks WHERE play_id=? ORDER BY id",
+                (p["id"],)).fetchall()
+            ratchet = ratchet_state(p["entry_ask"], [x["bid"] for x in prior], bid)
+            ledger.record_option_mark(conn, p["id"], today, bid, mid, spot,
+                                      ratchet=ratchet)
             verdict = evaluate_exit(p, bid, today)
             if verdict:
                 status, px = verdict

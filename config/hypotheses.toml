@@ -1,0 +1,78 @@
+# Pre-registered hypotheses — filed BEFORE their out-of-sample data exists, so a
+# future verdict is a real test, not a fit. Edited only by humans, only at the
+# Friday ritual. The weekly reflection reads this file and must evaluate each
+# hypothesis ONLY on data recorded after its filing date; the frozen training
+# sets can motivate but can never confirm.
+
+[[hypothesis]]
+id = "H-ENTRY"
+filed = "2026-07-07"
+training_set = "plans #1-#31 (frozen — motivates, cannot confirm)"
+claim = """Re-anchoring a stale entry band's near edge to ~0.05 ATR (~5-6 pts) from
+the window-opening print, keeping the plan's stop/target DISTANCES unchanged,
+outperforms leaving the band stale. The in-sample replay (+2.01R net, including
+the one fade-day sacrifice on 06-22 #9) is a training-set number, NOT evidence —
+the 0.05-ATR depth was read off the very misses it converts."""
+evaluate_on = "voided_stale / stale-band plans filed after 2026-07-07, via the frozen cf_immediacy shadow"
+decide_when = "n>=10 post-filing stale-plan observations INCLUDING at least one non-trend (fade or chop) session; reviewed at a Friday ritual"
+status = "watching"
+
+[[hypothesis]]
+id = "H-EXIT"
+filed = "2026-07-07"
+training_set = "fills #1-#9 (frozen — the 0.75R number was derived from these and they cannot confirm it)"
+claim = """A fixed target in the 0.75R-1.0R band outperforms next-level targets on
+avg R. Motivation: 0/9 targets hit while 4 of 5 winners peaked at +0.76R to +0.99R
+MFE; caveat: 83% of the in-sample improvement is one trade (#1's +1.22R round trip),
+so the parameter is effectively n=1 until out-of-sample fills accumulate."""
+evaluate_on = "fills #10 onward only (MFE vs the 0.75R-1.0R band, and realized R under the actual next-level targets)"
+decide_when = "n>=20 total fills; reviewed at a Friday ritual"
+status = "watching"
+
+[[hypothesis]]
+id = "H-OEXIT-RATCHET"
+filed = "2026-07-19"
+training_set = "options plays #1-#10 (frozen — includes open #5/#9; their eventual resolutions are training data, not evidence)"
+claim = """Once any daily mark prints >= +30% of premium, exiting at the next mark that
+prints below the prior mark outperforms holding to stop/target/expiry — the desk's only
+measurable profit-banking mechanism between 0% and target (targets get gapped over,
+never reached; the only sub-target profitable exits so far were accidental time-exits).
+In-sample: EXACTLY $0 delta on the 8-play closed book; the apparent +$718 edge sits
+entirely on the two open plays that motivated it. The arm=20 neighbor flips the rule
+net-negative (cuts #8 at +26% for -$943), so the +30 threshold is read off this sample
+and cannot be confirmed by it. Cannot save gap cases (#6: the +32% and -96% marks are
+adjacent — no mark exists between them)."""
+evaluate_on = "out-of-sample plays only; run_omark annotates each mark of an open play with the ratchet shadow state (armed / would_exit / exited) — bookkeeping, zero behavior change"
+decide_when = "n>=10 new armed instances (any mark >= +30%) or n>=20 new closed plays, whichever first; adopt only if the out-of-sample ratchet-vs-actual dollar delta is positive AND no single play contributes more than half of it AND the arm=20/arm=40 neighbors do not flip the sign; Friday ritual"
+status = "watching"
+
+[[hypothesis]]
+id = "H-CONF"
+filed = "2026-07-27"
+training_set = "fills #1-#19 (frozen — the inverted low>medium gap was observed on these)"
+claim = """The model's stated confidence is anti-informative or noise: LOW-confidence
+fills avg +0.46R (n=13) while MEDIUM avg -0.28R (n=6), with ZERO high-confidence fills
+ever. Likely mechanism is SELECTION, not calibration — high/medium-confidence plans are
+strong-trend calls whose pullback bands rarely fill, so 'confidence' is entangled with
+which plans fill and at what band depth. If the low>medium edge DISAPPEARS after
+conditioning on entry-band depth (plan_geometry) and fill rate, it is an artifact.
+Confidence stays firewalled from all planner sizing regardless (as it already is)."""
+evaluate_on = "fills after 2026-07-27; a read-only geometry x confidence x fill-rate cross-tab in the weekly reflection"
+decide_when = "n>=20 fills PER confidence bucket, same-regime declustered; adopt NOTHING that feeds confidence into sizing"
+status = "watching"
+
+[[hypothesis]]
+id = "H-DECLINE-SPLIT"
+filed = "2026-07-27"
+training_set = "notrade_days #1-#14 (frozen)"
+claim = """Whether the desk is over-selective is decidable ONLY by splitting declined
+slots by realized drift SIGN vs the brief's own pre-stated regime bias — the current
+notrade ledger measures directionless RANGE, and a 0.6-1.05 ATR day is often two-sided
+chop where sitting out was correct (and high selectivity is exactly what the 50%/20%
+consistency rails reward). A decline is a plausible process miss ONLY if the day trended
+WITH the brief's stated read and the desk still passed. Reflection-only forever: it must
+NEVER reach the planner or it recreates the missed-win FOMO the directionless design
+deliberately removed."""
+evaluate_on = "declines after 2026-07-27; notrade_days.drift_atr sign vs brief regime, reflection cross-tab"
+decide_when = "n>=20 measured declines with same-regime declustering; reflection-only, never planner-fed"
+status = "watching"

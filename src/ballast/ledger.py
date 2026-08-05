@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .models import AccountState
 
-TRAIL = 2000.0  # the 50K account: MLL trails peak EOD balance by $2,000
+TRAIL = 2000.0  # the prop firm 50K: MLL trails peak EOD balance by $2,000
 
 
 def consistency_share(best_day: float, total: float) -> float | None:
@@ -171,6 +171,64 @@ CREATE TABLE IF NOT EXISTS stock_marks(
   price REAL,
   bench REAL
 );
+CREATE TABLE IF NOT EXISTS bars(
+  instrument TEXT NOT NULL,
+  timeframe TEXT NOT NULL,          -- '1m' (intraday score bars) | '1d' (plan-time snapshot)
+  session_date TEXT NOT NULL,       -- the session these bars were captured for (YYYY-MM-DD)
+  ts INTEGER NOT NULL,              -- bar epoch seconds
+  open REAL NOT NULL,
+  high REAL NOT NULL,
+  low REAL NOT NULL,
+  close REAL NOT NULL,
+  volume REAL NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'yahoo',
+  fetched_at TEXT NOT NULL,
+  PRIMARY KEY (instrument, timeframe, session_date, ts)
+);
+CREATE TABLE IF NOT EXISTS notrade_days(
+  plan_id INTEGER PRIMARY KEY REFERENCES plans(id),
+  date TEXT NOT NULL,
+  slot TEXT NOT NULL,
+  range_pts REAL,
+  range_atr REAL,
+  drift_pts REAL,
+  drift_atr REAL
+);
+CREATE TABLE IF NOT EXISTS exec_dryruns(
+  id INTEGER PRIMARY KEY,
+  plan_id INTEGER NOT NULL REFERENCES plans(id),
+  account_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL,       -- the order a webhook WOULD have received
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS replays(
+  id INTEGER PRIMARY KEY,
+  plan_id INTEGER NOT NULL REFERENCES plans(id),
+  replayed_at TEXT NOT NULL,
+  code_version TEXT NOT NULL,       -- fingerprint of the scoring code/config that produced this
+  bars_source TEXT NOT NULL,        -- 'archive' | 'live (no archive)'
+  triggered INTEGER NOT NULL,
+  outcome TEXT,
+  entry REAL,
+  exit REAL,
+  r_multiple REAL,
+  mae REAL,
+  mfe REAL
+);
+CREATE TABLE IF NOT EXISTS usage(
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  date TEXT,                        -- session date the call belongs to
+  job TEXT,                         -- scheduler run that contained it (plan, oplan, score...)
+  call TEXT NOT NULL,               -- code path (news, planner.premarket, reviewer.lesson...)
+  model TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  web_searches INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0  -- priced at write time, never back-rewritten
+);
 """
 
 
@@ -185,6 +243,13 @@ def connect(path: str | Path) -> sqlite3.Connection:
         ("plans", "context_json", "ALTER TABLE plans ADD COLUMN context_json TEXT"),
         ("plans", "slot", "ALTER TABLE plans ADD COLUMN slot TEXT NOT NULL DEFAULT 'premarket'"),
         ("scores", "lesson", "ALTER TABLE scores ADD COLUMN lesson TEXT"),
+        ("scores", "closest_approach",
+         "ALTER TABLE scores ADD COLUMN closest_approach REAL"),
+        ("scores", "cf_immediacy_r", "ALTER TABLE scores ADD COLUMN cf_immediacy_r REAL"),
+        ("scores", "cf_nostop_r", "ALTER TABLE scores ADD COLUMN cf_nostop_r REAL"),
+        ("option_marks", "ratchet", "ALTER TABLE option_marks ADD COLUMN ratchet TEXT"),
+        ("scores", "cf_fixed_075_r", "ALTER TABLE scores ADD COLUMN cf_fixed_075_r REAL"),
+        ("scores", "cf_fixed_100_r", "ALTER TABLE scores ADD COLUMN cf_fixed_100_r REAL"),
     )
     for table, col, ddl in migrations:
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
@@ -232,10 +297,16 @@ def recent_plans(conn, limit=8) -> list:
 
 def record_score(conn, plan_id, score, scored_at) -> None:
     conn.execute(
-        "INSERT OR REPLACE INTO scores(plan_id,triggered,outcome,entry,exit,r_multiple,mae,mfe,scored_at)"
-        " VALUES (?,?,?,?,?,?,?,?,?)",
+        "INSERT OR REPLACE INTO scores(plan_id,triggered,outcome,entry,exit,r_multiple,"
+        "mae,mfe,closest_approach,cf_immediacy_r,cf_nostop_r,cf_fixed_075_r,"
+        "cf_fixed_100_r,scored_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (plan_id, int(score.triggered), score.outcome, score.entry, score.exit,
-         score.r_multiple, score.mae, score.mfe, scored_at),
+         score.r_multiple, score.mae, score.mfe,
+         getattr(score, "closest_approach", None),
+         getattr(score, "cf_immediacy_r", None),
+         getattr(score, "cf_nostop_r", None),
+         getattr(score, "cf_fixed_075_r", None),
+         getattr(score, "cf_fixed_100_r", None), scored_at),
     )
     conn.commit()
 
@@ -257,6 +328,81 @@ def log_run(conn, kind, date, ok, detail="") -> None:
         (kind, date, _dt.datetime.now().isoformat(timespec="seconds"), int(ok), detail),
     )
     conn.commit()
+    # Every scheduled run passes through here, so this is the one place token
+    # accounting has to be wired — the seven call sites just buffer. Best-effort
+    # by construction: usage.flush never raises and never blocks the run.
+    from . import usage as _usage
+    _usage.flush(conn, job=kind, date=date)
+
+
+def archive_bars(conn, instrument, timeframe, session_date, bars,
+                 source="yahoo") -> int:
+    """Persist raw OHLCV bars verbatim, before anything derived consumes them.
+    Idempotent — re-archiving a session is a no-op via the primary key. Free-tier
+    bars vanish from Yahoo after ~7 days, so this is how the market truth behind a
+    score survives; it makes a score reproducible, not more accurate."""
+    import datetime as _dt
+    stamp = _dt.datetime.now().isoformat(timespec="seconds")
+    conn.executemany(
+        "INSERT OR IGNORE INTO bars(instrument,timeframe,session_date,ts,open,high,"
+        "low,close,volume,source,fetched_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [(instrument, timeframe, session_date, b.ts, b.open, b.high, b.low, b.close,
+          getattr(b, "volume", 0.0) or 0.0, source, stamp) for b in bars],
+    )
+    conn.commit()
+    return len(bars)
+
+
+def record_notrade_profile(conn, plan_id, date, slot, prof: dict) -> None:
+    """Opportunity profile of a declined slot (see scorer.no_trade_profile).
+    Idempotent per plan — re-scoring a day refreshes rather than duplicates."""
+    conn.execute(
+        "INSERT OR REPLACE INTO notrade_days(plan_id,date,slot,range_pts,range_atr,"
+        "drift_pts,drift_atr) VALUES (?,?,?,?,?,?,?)",
+        (plan_id, date, slot, prof.get("range_pts"), prof.get("range_atr"),
+         prof.get("drift_pts"), prof.get("drift_atr")))
+    conn.commit()
+
+
+def record_exec_dryrun(conn, plan_id, account_id, payload_json) -> int:
+    import datetime as _dt
+    cur = conn.execute(
+        "INSERT INTO exec_dryruns(plan_id,account_id,payload_json,created_at)"
+        " VALUES (?,?,?,?)",
+        (plan_id, account_id, payload_json,
+         _dt.datetime.now().isoformat(timespec="seconds")))
+    conn.commit()
+    return cur.lastrowid
+
+
+def exec_dryrun_count(conn) -> int:
+    return conn.execute("SELECT COUNT(*) AS n FROM exec_dryruns").fetchone()["n"]
+
+
+def load_bars(conn, instrument, timeframe, session_date) -> list:
+    """Reconstruct archived bars for a session, in time order. Empty if none stored.
+    The fallback path for deterministic replay when Yahoo's window has rolled off."""
+    from .data.base import Bar
+    rows = conn.execute(
+        "SELECT ts, open, high, low, close, volume FROM bars"
+        " WHERE instrument=? AND timeframe=? AND session_date=? ORDER BY ts",
+        (instrument, timeframe, session_date)).fetchall()
+    return [Bar(ts=r["ts"], open=r["open"], high=r["high"], low=r["low"],
+                close=r["close"], volume=r["volume"]) for r in rows]
+
+
+def record_replay(conn, plan_id, score, code_version, bars_source) -> int:
+    """Append a re-scored result. NEVER touches the original scores row — old and new
+    coexist so the evidence bank can be diffed, never silently rewritten."""
+    import datetime as _dt
+    cur = conn.execute(
+        "INSERT INTO replays(plan_id, replayed_at, code_version, bars_source, triggered,"
+        " outcome, entry, exit, r_multiple, mae, mfe) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (plan_id, _dt.datetime.now().isoformat(timespec="seconds"), code_version,
+         bars_source, int(score.triggered), score.outcome, score.entry, score.exit,
+         score.r_multiple, score.mae, score.mfe))
+    conn.commit()
+    return cur.lastrowid
 
 
 def has_plan(conn, date, slot=None) -> bool:
@@ -345,10 +491,11 @@ def close_option_play(conn, play_id, status, exit_mark, exit_date, pnl) -> None:
     conn.commit()
 
 
-def record_option_mark(conn, play_id, date, bid, mid, underlying) -> None:
+def record_option_mark(conn, play_id, date, bid, mid, underlying, ratchet=None) -> None:
     conn.execute(
-        "INSERT INTO option_marks(play_id,date,bid,mid,underlying) VALUES (?,?,?,?,?)",
-        (play_id, date, bid, mid, underlying))
+        "INSERT INTO option_marks(play_id,date,bid,mid,underlying,ratchet)"
+        " VALUES (?,?,?,?,?,?)",
+        (play_id, date, bid, mid, underlying, ratchet))
     conn.commit()
 
 

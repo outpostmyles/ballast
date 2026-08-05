@@ -6,7 +6,8 @@ Commands:
   plan        premarket pipeline: data -> planner -> rails -> paper -> Discord
   log-fill    record a manual fill so the ledger tracks reality
   score       grade a day's plans and settle the shadow book
-  reconcile   pin an account to the broker dashboard's numbers
+  replay      re-score a past day from archived bars (never overwrites the original)
+  reconcile   pin an account to the the prop firm dashboard's numbers
   flag        set per-account flags (payout_pending/active on|off)
   kill        engage the kill switch (resume lifts it)
   install-launchd  write a LaunchAgent so `serve` survives reboots
@@ -89,6 +90,17 @@ def cmd_score(args) -> int:
     date = args.date or cfg.now().strftime("%Y-%m-%d")
     r = jobs.run_score(cfg, conn, date)
     for line in r["lines"]:
+        print(line)
+    print(r["detail"])
+    return 0 if r["ok"] else 1
+
+
+def cmd_replay(args) -> int:
+    cfg = jobs.load_configs()
+    conn = cfg.connect()
+    date = args.date or cfg.now().strftime("%Y-%m-%d")
+    r = jobs.run_replay(cfg, conn, date)
+    for line in r.get("lines", []):
         print(line)
     print(r["detail"])
     return 0 if r["ok"] else 1
@@ -305,6 +317,10 @@ def main(argv=None) -> int:
     sp.add_argument("--date")
     sp.set_defaults(fn=cmd_score)
 
+    sp = sub.add_parser("replay")
+    sp.add_argument("date", nargs="?", help="YYYY-MM-DD to re-score from archived bars (default: today)")
+    sp.set_defaults(fn=cmd_replay)
+
     sp = sub.add_parser("reconcile")
     sp.add_argument("--account", required=True)
     sp.add_argument("--balance", required=True, type=float)
@@ -340,4 +356,25 @@ def main(argv=None) -> int:
     sub.add_parser("install-launchd").set_defaults(fn=cmd_install_launchd)
 
     args = p.parse_args(argv)
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    finally:
+        # Manual runs (./ballast plan|oplan|splan|reflect) make real, billed model
+        # calls but never reach ledger.log_run, so their cost would buffer and
+        # vanish at process exit — a silent hole in the very table that exists to
+        # stop us inferring the bill. One choke point here mirrors log_run's.
+        # Best-effort and in a `finally` so a failing command still banks what it
+        # spent before failing; it can never change the command's exit code.
+        try:
+            import datetime as _dt
+
+            from . import usage
+            if usage.pending_count():
+                conn = jobs.load_configs().connect()
+                try:
+                    usage.flush(conn, job=f"cli.{args.cmd}",
+                                date=_dt.date.today().isoformat())
+                finally:
+                    conn.close()
+        except Exception:
+            pass

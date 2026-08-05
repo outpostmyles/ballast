@@ -61,7 +61,7 @@ class TerminalSmoke(unittest.TestCase):
         self.assertFalse(state["kill"])
         self.assertEqual(len(state["books"]["real"]), 2)
         self.assertEqual(len(state["books"]["paper"]), 2)
-        self.assertEqual(state["books"]["real"][0]["need"], 120)  # consistency decode, live
+        self.assertEqual(state["books"]["real"][0]["need"], 120)  # the dashboard decode, live
         self.assertEqual(state["equity"]["real"][0]["total"], 100600.0)
         self.assertIsNone(state["latest_plan"])
 

@@ -1,8 +1,23 @@
-# Economic calendar - the planner reads this every morning. Dates are ET.
-# Maintained by hand. OPEX (3rd Friday) is computed automatically.
+# Economic calendar — the planner reads this every morning. Dates are ET.
+# Maintained by the operator. OPEX (3rd Friday) is computed automatically.
 # Format: YYYY-MM-DD = "what it is"
 
 [events]
-2026-06-16 = "FOMC day 1"
-2026-06-17 = "FOMC decision 14:00 ET + press conference"
-2026-06-19 = "Juneteenth holiday - check CME closed/early close"
+2026-06-12 = "SpaceX Nasdaq debut - possible index/sentiment distortion"
+2026-06-16 = "FOMC day 1 (confirmed by the operator)"
+2026-06-17 = "FOMC decision 14:00 ET + Powell presser (confirmed by the operator)"
+2026-06-19 = "Juneteenth holiday - check CME closed/early close (verify)"
+
+# Refreshed 2026-07-19 — the file had been silently empty since Juneteenth, so the
+# briefs for BOTH desks ran a month (CPI week, July OPEX) with no calendar. Dates
+# below follow the standard release schedule and are seeded "(verify)": the operator
+# confirms/corrects them against an official calendar.
+2026-07-28 = "FOMC day 1 (verify)"
+2026-07-29 = "FOMC decision 14:00 ET + presser (verify)"
+2026-07-30 = "Q2 GDP advance 08:30 ET (verify)"
+2026-07-31 = "June PCE inflation 08:30 ET (verify)"
+2026-08-07 = "July jobs report (NFP) 08:30 ET (verify)"
+2026-08-12 = "July CPI 08:30 ET (verify)"
+2026-08-28 = "July PCE inflation 08:30 ET (verify)"
+2026-09-04 = "August jobs report (NFP) 08:30 ET (verify)"
+2026-09-07 = "Labor Day holiday - CME closed/early close (verify)"

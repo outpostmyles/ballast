@@ -16,7 +16,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import jobs, learning, ledger
+from . import execution, graduation, jobs, learning, ledger
 from . import rails as railsmod
 
 
@@ -192,6 +192,12 @@ def api_state(cfg: jobs.Configs, conn) -> dict:
         "options": _options_view(cfg, conn, today) if cfg.options else None,
         "stocks": _stocks_view(cfg, conn, today) if cfg.stocks else None,
         "digest": learning.digest(conn),
+        "calibration": learning.calibration(conn),
+        "graduation": graduation.scorecard(cfg, conn),
+        "execution": {
+            "armed": execution.armed(cfg, conn)["armed"],
+            "dryruns": ledger.exec_dryrun_count(conn),
+        },
         "runs": runs, "fills": fills,
         "shadow_days": shadow_days,
         "accounts": [s["id"] for s in cfg.accounts_doc["account"]],
@@ -456,6 +462,10 @@ a{color:var(--acc)}
   <div class="card"><h2>Scorecard — is it any good yet?</h2><div id="digest"></div></div>
 </div>
 
+<div class="card"><h2>Confidence calibration — does &quot;high&quot; mean anything?</h2><div id="calib"></div></div>
+
+<div class="card"><h2>Graduation — can Phase 2 even open?</h2><div id="grad"></div></div>
+
 <div class="card"><h2>Plan history</h2><div id="history"></div></div>
 
 <div class="card" id="sdesk" style="display:none"></div>
@@ -569,6 +579,11 @@ function planCard(lp,s){
       h+=`<div class="validity"><i style="width:${pc}%"></i></div>`;
     }
     h+=`<p class="rationale clamped" id="rat">${p.rationale}</p><button class="ghost" id="ratbtn" onclick="toggleRat()">show full reasoning</button>`;
+    const gpass=(s.graduation?s.graduation.criteria.filter(c=>c.pass).length:0);
+    h+=`<div style="margin-top:12px" class="row">
+      <button disabled style="opacity:.45;cursor:not-allowed" title="Unlocks only when all 4 graduation criteria pass AND the human execution flag is flipped. Approve-to-execute — never autonomous.">🔒 APPROVE — PHASE 2 LOCKED (${gpass}/4)</button>
+      <span class="mut" style="font-size:11.5px">dry-run payloads banked: <b class="num">${s.execution?s.execution.dryruns:0}</b> · no send code exists in this build</span>
+    </div>`;
   }
   if(lp.score&&lp.score.lesson)h+=`<p class="lesson" style="margin-top:8px">Reviewer: ${lp.score.lesson}</p>`;
   h+=`<p class="mut" style="margin-top:10px;font-size:12px">flat by ${s.flat_by} ET · hold &gt;5s · you always have the no-trade option</p>`;
@@ -595,6 +610,30 @@ function digestCard(d){
   if(d.weekly_reflection)h+=`<details style="margin-top:10px"><summary class="mut" style="cursor:pointer;font-size:12px">latest weekly reflection</summary><p class="lesson" style="white-space:pre-wrap;margin-top:6px">${d.weekly_reflection}</p></details>`;
   if(d.note)h+=`<p class="mut" style="margin-top:10px;font-size:12px">${d.note}</p>`;
   $("digest").innerHTML=h;
+}
+
+function calibCard(c){
+  if(!c||!c.buckets.length){$("calib").innerHTML='<div class="empty">no filled trades yet — calibration begins once fills accrue</div>';return;}
+  const tc=t=>t==="actionable"?"b-grn":t==="hypothesis"?"b-amb":"b-mut";
+  let h=`<table><tr><th>confidence</th><th>n</th><th>avg R</th><th>win</th><th>target</th><th>evidence</th></tr><tbody>`;
+  h+=c.buckets.map(b=>`<tr><td>${b.confidence}</td><td class="num">${b.n}</td>`+
+    `<td class="num ${b.avg_r>0?"grn":b.avg_r<0?"red":""}">${b.avg_r==null?"—":(b.avg_r>=0?"+":"")+b.avg_r}</td>`+
+    `<td class="num">${Math.round(b.win_rate*100)}%</td><td class="num">${Math.round(b.target_rate*100)}%</td>`+
+    `<td><span class="badge ${tc(b.tier)}">${b.tier}</span></td></tr>`).join("");
+  h+=`</tbody></table><p class="lesson" style="margin-top:10px">${c.verdict}</p>`;
+  $("calib").innerHTML=h;
+}
+
+function gradCard(g){
+  if(!g){$("grad").innerHTML='';return;}
+  const yn=p=>p?'<span class="badge b-grn">PASS</span>':'<span class="badge b-red">not yet</span>';
+  let h=`<div class="row" style="justify-content:space-between">
+    <span class="mut" style="font-size:12px">all four must hold before Phase 2 can even be discussed</span>
+    ${g.graduated?'<span class="pill ok">GRADUATED</span>':'<span class="pill idle">locked</span>'}</div>`;
+  h+=`<table style="margin-top:10px"><tbody>`+g.criteria.map(c=>
+    `<tr><td>${c.name}</td><td class="num mut">${c.detail}</td><td style="text-align:right">${yn(c.pass)}</td></tr>`).join("")+`</tbody></table>`;
+  h+=`<p class="mut" style="margin-top:8px;font-size:11px">${g.note}</p>`;
+  $("grad").innerHTML=h;
 }
 
 function historyCard(rows){
@@ -730,6 +769,8 @@ async function load(){
   $("paper").innerHTML=bookTable(s.books.paper);
   chart(s.equity);
   digestCard(s.digest);
+  calibCard(s.calibration);
+  gradCard(s.graduation);
   historyCard(s.recent);
   stocksCard(s.stocks);
   optionsCard(s.options);

@@ -5,16 +5,31 @@
 tickers = ["SPY", "QQQ", "NVDA", "TSLA", "AAPL", "META", "AMZN", "MSFT", "AMD", "GOOGL"]
 
 [rails]
-max_premium_per_play = 500.0   # $ debit cap (qty x 100 x ask) — defined risk only
+max_premium_per_play = 1200.0  # $ debit cap (qty x 100 x ask) — defined risk only.
+                               # Raised from 500: at 500 a single near-the-money
+                               # contract on the higher-priced names (NVDA/TSLA/META/
+                               # MSFT/SPY at 30-45 DTE) is hard-rejected because one
+                               # contract alone costs >$500 — half the universe was
+                               # structurally un-playable.
 max_open_positions = 3
 max_plays_per_day = 2
-min_dte = 2                    # weeklies allowed; 0-1 DTE stays banned — the desk only
-                               # marks once a day (EOD), so same-day expiries can't be
-                               # simulated fairly
+min_dte = 5                    # raised from 2 (2026-07-19 exit review, human-gated): the
+                               # desk marks once a day, so an overnight-held 2-3 DTE
+                               # position can gap THROUGH its stop by the full premium
+                               # before the next mark exists — realized stop slippage was
+                               # 1.94-2.00x the configured stop at 2 DTE (plays #1, #6:
+                               # -100%/-96% vs a "50%" stop) vs 1.10-1.32x at 36-45 DTE.
+                               # Extends the original 0-1 DTE ban rationale ("marks once
+                               # a day — can't be simulated fairly") to the band where
+                               # the 25-60% stop clamp is unenforceable fiction. Honest
+                               # in-sample cost: forgoes 2-DTE winners #2 (+$1,173) and
+                               # #3 (+$327) — the variance that killed #1/#6 also made #2.
 max_dte = 45
 max_spread_pct = 8.0           # (ask-bid)/mid liquidity guard
-min_open_interest = 500
-min_volume = 50
+min_open_interest = 500        # open interest is the real liquidity gate
+min_volume = 0                 # disabled: Yahoo per-contract volume at the 10:00 plan
+                               # is only ~30 min of session and reads 0 for genuinely
+                               # liquid contracts; open_interest carries the test
 target_pct_max = 200.0         # sanity caps on the model's exit params
 stop_pct_min = 25.0
 stop_pct_max = 60.0

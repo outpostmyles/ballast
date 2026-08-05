@@ -10,14 +10,16 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from ballast import ledger
+from ballast import jobs, ledger
 from ballast.scheduler import compute_due
-from ballast.stocks import check_idea, passes_quality, value_flags
+from ballast.stocks import check_idea, passes_quality, run_splan, value_flags
 
 CONFIG = pathlib.Path(__file__).resolve().parents[1] / "config" / "stocks.toml"
 with open(CONFIG, "rb") as f:
     SCFG = tomllib.load(f)
 RAILS = SCFG["rails"]
+with open(pathlib.Path(__file__).resolve().parents[1] / "config" / "rails.toml", "rb") as f:
+    GLOBAL_RAILS = tomllib.load(f)  # for cfg.now()'s timezone
 
 
 def stock(**over):
@@ -143,6 +145,34 @@ class StockScheduling(unittest.TestCase):
     def test_no_stocks_cfg_changes_nothing(self):
         due = compute_due(self.at(10, 35), self.conn, self.SETTINGS, self.GRAILS)
         self.assertFalse(any(k in ("splan", "smark") for k, _ in due))
+
+
+class CapacityGate(unittest.TestCase):
+    """A full idea book must short-circuit before screening fundamentals or asking
+    Opus — the book has sat at its 8-name cap for weeks, firing a wasted Opus call
+    per day until this gate (cost fix, 2026-07-24)."""
+
+    def _cfg(self, tmp):
+        return jobs.Configs(
+            root=pathlib.Path(tmp), accounts_doc={}, rails=GLOBAL_RAILS,
+            settings={"paths": {"db": "t.db", "kill_switch": "KILL"},
+                      "data": {"symbol": "MES"}},
+            stocks=SCFG)
+
+    def test_full_book_skips_without_model_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = ledger.connect(pathlib.Path(tmp) / "t.db")
+            for i in range(RAILS["max_open_ideas"]):
+                ledger.record_stock_idea(
+                    conn, date="2026-06-22", ticker=f"T{i}", entry_price=100.0,
+                    bench_entry=500.0, fair_value=150.0, conviction="medium",
+                    horizon_days=60, thesis="t", invalidation="x",
+                    resolve_by="2026-09-20", context_json=None)
+            r = run_splan(self._cfg(tmp), conn)
+            self.assertTrue(r["ok"])
+            self.assertIn("at capacity", r["detail"])
+            self.assertEqual(r["placed"], [])
+            conn.close()
 
 
 if __name__ == "__main__":

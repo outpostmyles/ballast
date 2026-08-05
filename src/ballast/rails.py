@@ -96,7 +96,7 @@ def check_plan(
     caps = {
         "proposed size": plan.contracts,
         "per-trade contract cap": g["per_trade_max_contracts"],
-        "40-micro cap": g["broker_max_contracts"],
+        "the prop firm 40-micro cap": g["broker_max_contracts"],
         "per-trade risk cap": math.floor(k["per_trade_risk_max"] / risk_per_contract),
         "remaining daily loss budget": math.floor(remaining_loss / risk_per_contract),
         "MLL headroom": math.floor(mll_headroom / risk_per_contract),

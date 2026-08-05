@@ -17,21 +17,21 @@ class LoadEnv(unittest.TestCase):
             root = pathlib.Path(tmp)
             (root / ".env").write_text(
                 "# comment\n"
-                "BALLAST_TEST_KEY=abc123\n"
-                "BALLAST_TEST_QUOTED='secret'\n"
-                "BALLAST_TEST_EXISTING=from-file\n"
-                "BALLAST_TEST_EMPTY=\n"
+                "ballast_TEST_KEY=abc123\n"
+                "ballast_TEST_QUOTED='secret'\n"
+                "ballast_TEST_EXISTING=from-file\n"
+                "ballast_TEST_EMPTY=\n"
                 "not a kv line\n"
             )
-            os.environ["BALLAST_TEST_EXISTING"] = "from-shell"
+            os.environ["ballast_TEST_EXISTING"] = "from-shell"
             try:
                 load_env(root)
-                self.assertEqual(os.environ["BALLAST_TEST_KEY"], "abc123")
-                self.assertEqual(os.environ["BALLAST_TEST_QUOTED"], "secret")
-                self.assertEqual(os.environ["BALLAST_TEST_EXISTING"], "from-shell")
-                self.assertNotIn("BALLAST_TEST_EMPTY", os.environ)
+                self.assertEqual(os.environ["ballast_TEST_KEY"], "abc123")
+                self.assertEqual(os.environ["ballast_TEST_QUOTED"], "secret")
+                self.assertEqual(os.environ["ballast_TEST_EXISTING"], "from-shell")
+                self.assertNotIn("ballast_TEST_EMPTY", os.environ)
             finally:
-                for k in ("BALLAST_TEST_KEY", "BALLAST_TEST_QUOTED", "BALLAST_TEST_EXISTING"):
+                for k in ("ballast_TEST_KEY", "ballast_TEST_QUOTED", "ballast_TEST_EXISTING"):
                     os.environ.pop(k, None)
 
     def test_missing_file_is_fine(self):

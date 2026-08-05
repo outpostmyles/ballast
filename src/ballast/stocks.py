@@ -90,6 +90,21 @@ def run_splan(cfg, conn, now: dt.datetime | None = None) -> dict:
     if cfg.kill_path().exists():
         return {"ok": False, "detail": "kill switch engaged"}
 
+    # Capacity gate FIRST: if the open-ideas book is full or the daily cap is hit,
+    # no idea can be placed — don't pay to screen fundamentals or ask Opus. (The
+    # book has sat at its 8-name cap for weeks; this was a wasted Opus call/day.)
+    rails = cfg.stocks["rails"]
+    open_rows = ledger.open_stock_ideas(conn)
+    ideas_today = ledger.stock_ideas_on(conn, today)
+    if len(open_rows) >= rails["max_open_ideas"]:
+        return {"ok": True, "placed": [], "skipped": [],
+                "detail": f"at capacity — {len(open_rows)}/{rails['max_open_ideas']} "
+                          "open ideas (skipped: no data or model call)"}
+    if ideas_today >= rails["max_ideas_per_day"]:
+        return {"ok": True, "placed": [], "skipped": [],
+                "detail": f"day cap — {ideas_today}/{rails['max_ideas_per_day']} "
+                          "ideas already today (skipped: no data or model call)"}
+
     screen = build_screen(cfg, now.date())
     if not screen:
         return {"ok": False, "detail": "no fundamentals available (Yahoo throttling?)"}
@@ -97,20 +112,17 @@ def run_splan(cfg, conn, now: dt.datetime | None = None) -> dict:
     from . import news, splanner
     from .data.yahoo import YahooData
 
-    rails = cfg.stocks["rails"]
     try:  # benchmark BEFORE the model call — a flaky quote skips cheaply, no wasted Opus
         bench = YahooData().quote(rails["benchmark"])
     except Exception:
         return {"ok": False, "detail": f"benchmark ({rails['benchmark']}) quote unavailable"}
 
     headline = news.for_day(conn, today, cfg.settings)
-    open_rows = ledger.open_stock_ideas(conn)
     decision = splanner.generate_ideas(
-        today, screen, headline, cfg.stocks, [dict(r) for r in open_rows],
+        today, screen, headline, cfg.stocks, [dict(row) for row in open_rows],
         ledger.stock_stats(conn), cfg.settings)
 
     placed, skipped = [], []
-    ideas_today = ledger.stock_ideas_on(conn, today)
     held = {r["ticker"] for r in open_rows}  # DB-open + within-batch picks
     for idea in decision["ideas"][:rails["max_ideas_per_day"]]:
         if idea["ticker"] in held:

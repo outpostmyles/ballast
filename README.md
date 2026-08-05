@@ -40,7 +40,7 @@ This makes a non-deterministic model safe to deploy autonomously: the worst a ba
 - **Language** · Python 3.11+, **standard-library-only core** (`http.server`, `sqlite3`, `tomllib`, `urllib`, `zoneinfo`, `threading`, `unittest`). The only third-party dependency is the Anthropic SDK, imported lazily and only inside the planner modules, so everything else runs dependency-free.
 - **Frontend** · No framework. A single-page app (HTML/CSS/vanilla JS) served by the backend, polling a small JSON state API.
 - **Backend** · `http.server.ThreadingHTTPServer` plus an in-process scheduler thread.
-- **Database** · SQLite (one file, 13 tables) with an idempotent schema and lightweight migrations.
+- **Database** · SQLite (one file, 18 tables) with an idempotent schema and lightweight migrations.
 - **LLM** · Claude via the Anthropic API, multi-model tiering (a top tier for trade judgment, a mid tier for the web-search news digest and weekly reflection, a cheap tier for post-mortems), using structured outputs (JSON-schema-constrained), adaptive thinking, and the server-side web-search tool.
 - **Market data** · Free delayed data behind a swappable adapter interface.
 - **Hosting** · Runs as a `systemd` service on a small Linux VPS; one-command rsync deploy.
@@ -54,7 +54,7 @@ Config-driven and layered, with judgment and safety kept strictly apart:
 - **Model judgment** (`planner.py`, `oplanner.py`, `splanner.py`) · the only modules that call the LLM; each returns a schema-validated object.
 - **Orchestration** (`jobs.py`, `scheduler.py`) · compose data into brief into news into model into rails into record into deliver; a pure `compute_due` function decides what runs when.
 - **Persistence** (`ledger.py`) · SQLite plus the prop-firm math (consistency percentage, trailing drawdown).
-- **Interface** (`server.py`, `cli.py`) · the web terminal (JSON API plus embedded single-page app) and a 15-command CLI.
+- **Interface** (`server.py`, `cli.py`) · the web terminal (JSON API plus embedded single-page app) and a 16-command CLI.
 
 Daily flow · scheduler tick · `compute_due` · run a desk job · (deterministic brief plus a cached web-search news digest) · Claude structured-output call · rails clamp or veto · write to SQLite · shadow-book placement · after the close, score/mark plus an LLM lesson. The browser is a pure renderer of server state over a thin REST surface (`/api/state`, `/api/brief`, `/api/quote`, and POST `/api/fill | /api/kill | /api/resume`).
 
@@ -72,7 +72,7 @@ Daily flow · scheduler tick · `compute_due` · run a desk job · (deterministi
 python3 -m unittest discover -s tests -t .
 ```
 
-114 standard-library tests across 13 files. They encode the domain rules directly, so breaking a prop-firm constraint in config fails the suite. A dedicated guard scans every LLM output schema for keywords the API rejects.
+191 standard-library tests across 18 files. They encode the domain rules directly, so breaking a prop-firm constraint in config fails the suite. A dedicated guard scans every LLM output schema for keywords the API rejects.
 
 ## Setup and run
 

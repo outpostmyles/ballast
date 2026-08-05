@@ -25,6 +25,36 @@ port = 8787
 [schedule]
 enabled = true                  # `./ballast serve` runs the daily loop on its own
 plan_at = "08:45"               # ET weekdays; catches up until the midday slot takes over
-midday_plan_at = "12:30"        # second read once the morning has printed
+midday_plan_at = "12:30"        # second read once the morning has printed (the operator's hours)
 score_at = "16:15"              # ET; also settles the shadow book and catches up missed days
+
+[execution]
+# The HUMAN gate on Phase-2 arming (execution.py). Stays false until graduation:
+# flipping it is a deliberate, reviewed act — and even then execution.arm() also
+# requires the computed graduation scorecard to pass (the EVIDENCE gate), and the
+# design remains approve-to-execute (a human tap per trade), never autonomous.
+# There is deliberately NO network/send code in the repo while this is false.
+enabled = false
+
+[news]
+# Web searches the premarket digest may make. The server-side search loop re-bills
+# accumulated page text every internal turn (~n(n+1)/2), so this is the main cost
+# dial on what has been the single largest line item in the bill. It is also told
+# to the model in the prompt, so it plans within budget instead of hitting the cap
+# mid-thought and narrating the failure into the digest (which it did on 25 of the
+# first 33 scans, going back to the very first one).
+max_searches = 3
+
+[plan]
+# Freshness guard (adopted 2026-07-07 after the underperformance review, human-
+# gated): a plan whose TARGET is already met at its window-open print is voided
+# (outcome `voided_stale`, 0R) instead of dangling as a stale limit. Fixes the
+# quote-staleness defect (5 of 8 replayable no-fills were past their own target
+# before the window opened). HONEST COST, priced from the archive: it also voids
+# open-past-target fade days — in-sample that's plan #9 (06-22), a +0.47R retrace
+# fill forgone (1 of 7 replayable fills). Accepted: the thesis had already paid
+# at the open; the retrace is a different trade than the one quoted. Touches
+# nothing else — thesis, levels, stops, sizes and rails are unchanged. Set false
+# to kill the guard.
+void_if_target_met_at_window_open = true
 

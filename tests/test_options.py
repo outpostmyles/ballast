@@ -10,14 +10,16 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from ballast import ledger
+from ballast import jobs, ledger
 from ballast.data.options_chain import pick_expiries, ticker_menu
-from ballast.options import check_play, evaluate_exit
+from ballast.options import check_play, evaluate_exit, run_oplan
 from ballast.scheduler import compute_due
 
 CONFIG = pathlib.Path(__file__).resolve().parents[1] / "config" / "options.toml"
 with open(CONFIG, "rb") as f:
     OCFG = tomllib.load(f)
+with open(pathlib.Path(__file__).resolve().parents[1] / "config" / "rails.toml", "rb") as f:
+    GLOBAL_RAILS = tomllib.load(f)  # for cfg.now()'s timezone
 
 TODAY = dt.date(2026, 6, 12)
 UTC = dt.timezone.utc
@@ -44,8 +46,9 @@ class FakeYO:
                                 epoch(self.EXP)],
             "options": [{
                 "expirationDate": epoch(self.EXP),
-                "calls": [contract(95, 6.8, 7.0), contract(100, 3.4, 3.5),
-                          contract(105, 1.45, 1.5), contract(110, 0.55, 0.6),
+                "calls": [contract(80, 20.8, 21.0), contract(95, 6.8, 7.0),
+                          contract(100, 3.4, 3.5), contract(105, 1.45, 1.5),
+                          contract(110, 0.55, 0.6), contract(125, 0.20, 0.25),
                           contract(150, 0.01, 0.05)],
                 "puts": [contract(95, 1.4, 1.45), contract(100, 3.3, 3.4),
                          contract(105, 6.7, 6.9), contract(90, 0.6, 0.62)],
@@ -73,21 +76,25 @@ class MenuBuilding(unittest.TestCase):
         self.assertEqual([dt.datetime.fromtimestamp(e, UTC).date() for e in chosen],
                          [dt.date(2026, 6, 26), dt.date(2026, 7, 10)])
 
-    def test_short_dated_weekly_in_menu_zero_dte_excluded(self):
+    def test_short_dated_bands_excluded_from_menu(self):
+        # min_dte=5 (2026-07-19 exit review): under once-daily marking a 2-3 DTE
+        # position can gap through its stop by the full premium before the next
+        # mark exists — the sub-5-DTE band is banned like 0-1 DTE always was
         names = {c["contract"] for c in menu()["NVDA"]["contracts"]}
-        self.assertIn("NVDA 2026-06-15 100C", names)      # 3 DTE weekly allowed
+        self.assertNotIn("NVDA 2026-06-15 100C", names)   # 3 DTE now excluded
         self.assertNotIn("NVDA 2026-06-13 100C", names)   # 1 DTE still banned
-        v = check_play(play(contract="NVDA 2026-06-15 100C", exit_by="2026-06-14"),
-                       menu(), 0, 0, OCFG)
-        self.assertTrue(v["ok"])
-        self.assertEqual(v["exit_by"], "2026-06-14")
+        self.assertIn("NVDA 2026-07-03 100C", names)      # 21 DTE remains
+        # and the rails veto a sub-min contract even if one were smuggled in
+        v = check_play(play(contract="NVDA 2026-06-15 100C"), menu(), 0, 0, OCFG)
+        self.assertFalse(v["ok"])
 
     def test_menu_shape(self):
         m = menu()["NVDA"]
         self.assertEqual(m["spot"], 100.0)
         names = {c["contract"] for c in m["contracts"]}
         self.assertIn("NVDA 2026-07-03 100C", names)
-        self.assertNotIn("NVDA 2026-07-03 150C", names)  # only 4 nearest ATM
+        self.assertIn("NVDA 2026-07-03 80C", names)       # widened to 6 nearest ATM
+        self.assertNotIn("NVDA 2026-07-03 150C", names)   # 7th-nearest still excluded
         atm = next(c for c in m["contracts"] if c["contract"] == "NVDA 2026-07-03 100C")
         self.assertEqual(atm["dte"], 21)
         self.assertAlmostEqual(atm["mid"], 3.45)
@@ -101,13 +108,13 @@ class Rails(unittest.TestCase):
         self.assertEqual(v["qty"], 1)
 
     def test_qty_clamped_by_premium_cap(self):
-        v = check_play(play(qty=5), menu(), 0, 0, OCFG)  # 5 x $350 > $500 cap
+        v = check_play(play(qty=5), menu(), 0, 0, OCFG)  # 5 x $350 > $1200 cap
         self.assertTrue(v["ok"])
-        self.assertEqual(v["qty"], 1)
+        self.assertEqual(v["qty"], 3)  # floor(1200 / 350)
 
     def test_single_contract_over_cap_vetoes(self):
-        v = check_play(play(contract="NVDA 2026-07-03 95C"), menu(), 0, 0, OCFG)
-        self.assertFalse(v["ok"])  # $700 ask > $500 cap
+        v = check_play(play(contract="NVDA 2026-07-03 80C"), menu(), 0, 0, OCFG)
+        self.assertFalse(v["ok"])  # $2100 ask > $1200 cap
         self.assertIn("cap", v["reason"])
 
     def test_invented_contract_vetoes(self):
@@ -132,6 +139,36 @@ class Rails(unittest.TestCase):
                    if c["contract"] == "NVDA 2026-07-03 100C")
         row["open_interest"] = 10
         self.assertFalse(check_play(play(), m, 0, 0, OCFG)["ok"])
+
+
+class RatchetShadow(unittest.TestCase):
+    """H-OEXIT-RATCHET annotation (pre-registered 2026-07-19): bookkeeping only.
+    Arm at >= +30% of premium; fire at the first LATER mark below its predecessor;
+    'exited' thereafter. The arming mark itself can never fire."""
+
+    def test_lifecycle(self):
+        from ballast.options import ratchet_state
+        e = 10.0  # arm level 13.0
+        self.assertIsNone(ratchet_state(e, [], 11.0))                # never armed
+        self.assertEqual(ratchet_state(e, [], 13.5), "armed")        # arms, can't fire
+        self.assertEqual(ratchet_state(e, [13.5], 14.0), "armed")    # rising
+        self.assertEqual(ratchet_state(e, [13.5, 14.0], 13.9), "would_exit")
+        self.assertEqual(ratchet_state(e, [13.5, 14.0, 13.9], 9.0), "exited")
+
+    def test_arming_mark_with_drop_next_day(self):
+        from ballast.options import ratchet_state
+        e = 10.0
+        # armed by a prior +35% mark, next mark lower -> fires even if still > entry
+        self.assertEqual(ratchet_state(e, [13.5], 12.0), "would_exit")
+        # never armed: a drop without a prior >= +30% mark stays None
+        self.assertIsNone(ratchet_state(e, [11.0], 9.0))
+
+    def test_self_healing_from_unannotated_history(self):
+        from ballast.options import ratchet_state
+        # play #5's real bid path: armed at 14.2 (07-15), fired at 11.85 (07-16) —
+        # both inside pre-column history; today's state must replay as 'exited'
+        bids = [9.9, 8.95, 10.65, 10.7, 9.3, 10.4, 10.1, 10.85, 10.9, 14.2, 11.85]
+        self.assertEqual(ratchet_state(10.0, bids, 10.0), "exited")
 
 
 class ExitLogic(unittest.TestCase):
@@ -213,6 +250,35 @@ class Bookkeeping(unittest.TestCase):
             self.assertEqual(stats["wins"], 1)
             self.assertEqual(stats["total_pnl"], 420.0)
             self.assertEqual(stats["open"], 0)
+            conn.close()
+
+
+class CapacityGate(unittest.TestCase):
+    """A full book must short-circuit BEFORE any data fetch or model call — reaching
+    the model here would need an API key + network, so a clean 'at capacity' return
+    proves no Opus call was fired (the cost fix, 2026-07-24)."""
+
+    def _cfg(self, tmp):
+        return jobs.Configs(
+            root=pathlib.Path(tmp), accounts_doc={}, rails=GLOBAL_RAILS,
+            settings={"paths": {"db": "t.db", "kill_switch": "KILL"},
+                      "data": {"symbol": "MES"}},
+            options=OCFG)
+
+    def test_full_book_skips_without_model_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = ledger.connect(pathlib.Path(tmp) / "t.db")
+            for i in range(OCFG["rails"]["max_open_positions"]):
+                ledger.record_option_play(
+                    conn, date="2026-06-12", ticker="NVDA",
+                    contract=f"NVDA 2026-07-03 {100+i}C", expiry="2026-07-03",
+                    strike=100.0 + i, opt_type="call", qty=1, entry_ask=3.5,
+                    target_pct=60, stop_pct=40, exit_by="2026-06-26",
+                    thesis="t", confidence="medium", context_json=None)
+            r = run_oplan(self._cfg(tmp), conn)
+            self.assertTrue(r["ok"])
+            self.assertIn("at capacity", r["detail"])
+            self.assertEqual(r["placed"], [])
             conn.close()
 
 

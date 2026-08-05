@@ -1,4 +1,4 @@
-"""Every prop-firm rule and house cutoff, encoded as a test against the real config."""
+"""Every the prop firm rule and house cutoff, encoded as a test against the real config."""
 
 import datetime as dt
 import pathlib
@@ -61,11 +61,11 @@ class ConfigSanity(unittest.TestCase):
         self.assertLessEqual(RAILS["direct"]["daily_profit_stop"], 600)
         self.assertEqual(RAILS["direct"]["consistency_threshold"], 0.20)
 
-    def test_direct_loss_stop_inside_broker_hard_dll(self):
+    def test_direct_loss_stop_inside_ballast_hard_dll(self):
         self.assertLess(RAILS["direct"]["daily_loss_stop"], RAILS["direct"]["hard_dll"])
         self.assertEqual(RAILS["direct"]["hard_dll"], 1200)
 
-    def test_broker_contract_cap(self):
+    def test_ballast_contract_cap(self):
         self.assertEqual(RAILS["global"]["broker_max_contracts"], 40)
         self.assertLessEqual(RAILS["global"]["per_trade_max_contracts"], 40)
 
@@ -153,6 +153,37 @@ class CheckPlan(unittest.TestCase):
         # loss so far $380 leaves $20 of the $400 budget; $40/contract risk -> veto
         v = check_plan(plan(), direct_account(realized_today=-380.0), RAILS, now=MORNING)
         self.assertEqual(v.status, "vetoed")
+
+
+class PlanGeometry(unittest.TestCase):
+    """Plan-construction metrics captured at creation time for the weekly
+    reflection (fill-rate / stop-width analysis). Pure math, never a rail."""
+
+    def test_spot_outside_band_gap_and_ratios(self):
+        # plan(): long, entry 6000-6002, stop 5994, target 6014
+        g = plan().geometry(spot=6005.0, atr=10.0)
+        self.assertFalse(g["spot_in_band"])
+        self.assertEqual(g["gap_to_band_pts"], 3.0)    # 6005 -> nearest edge 6002
+        self.assertEqual(g["stop_pts"], 8.0)           # 6002 - 5994
+        self.assertEqual(g["target_pts"], 12.0)        # 6014 - 6002
+        self.assertEqual(g["rr_ratio"], 1.5)
+        self.assertEqual(g["gap_to_band_atr"], 0.3)
+        self.assertEqual(g["stop_vs_atr"], 0.8)
+        self.assertEqual(g["target_vs_atr"], 1.2)
+
+    def test_spot_inside_band_zero_gap_and_atr_optional(self):
+        g = plan().geometry(spot=6001.0)               # inside 6000-6002, no ATR
+        self.assertTrue(g["spot_in_band"])
+        self.assertEqual(g["gap_to_band_pts"], 0.0)
+        self.assertNotIn("stop_vs_atr", g)             # ATR omitted -> no ATR fields
+
+    def test_short_uses_low_edge_as_worst_fill(self):
+        p = plan(direction="short", entry_low=6000.0, entry_high=6002.0,
+                 stop=6008.0, target=5990.0)
+        g = p.geometry(spot=5995.0, atr=8.0)           # below band
+        self.assertEqual(g["gap_to_band_pts"], 5.0)    # 6000 - 5995
+        self.assertEqual(g["stop_pts"], 8.0)           # 6008 - 6000 (worst fill = entry_low)
+        self.assertEqual(g["target_pts"], 10.0)        # 6000 - 5990
 
 
 if __name__ == "__main__":

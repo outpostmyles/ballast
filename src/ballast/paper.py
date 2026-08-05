@@ -3,7 +3,7 @@
 Paper twins of the four accounts start from the same dashboard seed as the
 real ones and evolve only through simulated fills — never reconciled. They
 answer the question plan-by-plan scoring can't: would following this system
-mechanically have passed the evals and stayed inside every prop-firm rule?
+mechanically have passed the evals and stayed inside every the prop firm rule?
 
 Orders are placed against the TWINS' own rule-state (their budgets diverge
 from the real accounts as the books diverge), settled after the close against
@@ -50,8 +50,11 @@ def place(conn, plan_id: int, plan: TradePlan, paper_states, rails_cfg,
     return placed
 
 
-def settle(conn, date: str, bars: list[Bar], rails_cfg: dict | None = None) -> list[dict]:
-    """Fill or expire the day's working orders and write paper fills (net of friction)."""
+def settle(conn, date: str, bars: list[Bar], rails_cfg: dict | None = None,
+           void_stale: bool = False) -> list[dict]:
+    """Fill or expire the day's working orders and write paper fills (net of friction).
+    With void_stale, orders whose plan was dead on arrival (target already met at
+    window open — the freshness guard) are voided, mirroring the scoring book."""
     rows = conn.execute(
         "SELECT po.id, po.plan_id, po.account_id, po.contracts, p.plan_json"
         " FROM paper_orders po JOIN plans p ON p.id = po.plan_id"
@@ -61,6 +64,14 @@ def settle(conn, date: str, bars: list[Bar], rails_cfg: dict | None = None) -> l
     results = []
     for row in rows:
         plan = TradePlan(**json.loads(row["plan_json"]))
+        if void_stale and scorer.stale_at_window_open(plan, bars):
+            conn.execute(
+                "UPDATE paper_orders SET status='voided', outcome='voided_stale' WHERE id=?",
+                (row["id"],),
+            )
+            results.append({"account": row["account_id"], "outcome": "voided_stale",
+                            "pnl": 0.0})
+            continue
         s = scorer.score_plan(plan, bars)
         if not s.triggered:
             conn.execute(
